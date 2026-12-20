@@ -11,6 +11,7 @@ spacing and a few classes for the header and sidebar tags.
 """
 
 import html
+import threading
 
 import pandas as pd
 import streamlit as st
@@ -18,6 +19,8 @@ import streamlit as st
 import config
 from agents.llm import get_llm
 from graph import ask, build_graph
+from ingestion.ingest import ingest_topic, is_ingested
+from ingestion.topics import DISEASES, DOCUMENTS_PER_SOURCE, label_for_slug
 from tools.tools import get_db, get_retriever
 
 st.set_page_config(page_title="PharmaIQ", page_icon="🔎", layout="wide")
@@ -45,6 +48,8 @@ STARTERS = [
         "two therapy areas are performing across our regions.",
     ),
 ]
+
+_SOURCE_NAMES = {"pubmed": "PubMed", "clinicaltrials": "ClinicalTrials.gov"}
 
 USER_AVATAR = ":material/person:"
 ASSISTANT_AVATAR = ":material/biotech:"
@@ -96,7 +101,93 @@ def load_graph():
 def loaded_topics() -> list[str]:
     """Research topics that have been ingested, read from the saved chunk files."""
     files = sorted(config.DATA_DIR.glob("chunks_*.json"))
-    return [f.stem.removeprefix("chunks_").replace("-", " ").capitalize() for f in files]
+    return [label_for_slug(f.stem.removeprefix("chunks_")) for f in files]
+
+
+@st.cache_resource
+def ingest_lock() -> threading.Lock:
+    """One load at a time across every visitor, so a disease is never fetched twice at once."""
+    return threading.Lock()
+
+
+def queue_disease() -> None:
+    """Pill callback: remember which disease was clicked and clear the pill."""
+    st.session_state.load_disease = st.session_state.disease_pill
+    st.session_state.disease_pill = None
+
+
+def disease_pills() -> None:
+    st.pills(
+        "Load research on a disease",
+        options=list(DISEASES),
+        format_func=lambda name: (
+            f":material/check: {name}" if is_ingested(DISEASES[name]) else name
+        ),
+        key="disease_pill",
+        on_change=queue_disease,
+        label_visibility="collapsed",
+    )
+    st.markdown(
+        '<p class="piq-note">Click a disease to fetch its latest papers and trials. '
+        "A tick means it is ready to ask about.</p>",
+        unsafe_allow_html=True,
+    )
+
+
+def load_queued_disease() -> None:
+    """Fetch and index research for the disease whose pill was just clicked."""
+    name = st.session_state.pop("load_disease", None)
+    if name not in DISEASES:
+        return
+    topic = DISEASES[name]
+    if is_ingested(topic):
+        st.toast(f"{name} research is already loaded. Ask away.", icon=":material/check_circle:")
+        return
+
+    with st.status(f"Loading {name} research...", expanded=True) as status:
+        note = st.empty()
+        note.markdown(
+            "Fetching papers from PubMed and trials from ClinicalTrials.gov, then "
+            "indexing them. This can take a minute."
+        )
+        try:
+            with ingest_lock():
+                # Another visitor may have loaded it while this click waited.
+                result = None if is_ingested(topic) else ingest_topic(
+                    topic, DOCUMENTS_PER_SOURCE, retriever=get_retriever()
+                )
+        except Exception as exc:
+            note.markdown(f"Something went wrong: {exc}")
+            status.update(label=f"Could not load {name} research", state="error", expanded=True)
+            return
+        loaded_topics.clear()
+
+        if result is None:
+            note.markdown(f"Ask about {name} in the chat.")
+            status.update(label=f"{name} research is ready", state="complete", expanded=True)
+            return
+
+        failed = " and ".join(_SOURCE_NAMES.get(s, s) for s in result["errors"])
+        if not result["chunks"]:
+            if failed:
+                note.markdown(f"{failed} could not be reached. Try again in a minute.")
+                status.update(label=f"Could not load {name} research", state="error", expanded=True)
+            else:
+                note.markdown("The sources returned nothing for it.")
+                status.update(label=f"No research found for {name}", state="error", expanded=True)
+        elif failed:
+            note.markdown(
+                f"Added {result['documents']} documents, but {failed} could not be "
+                f"reached. Click {name} again to retry it. You can already ask about "
+                "what was loaded."
+            )
+            status.update(label=f"{name} research partly loaded", state="complete", expanded=True)
+        else:
+            note.markdown(
+                f"Added {result['documents']} documents ({len(result['chunks'])} extracts). "
+                f"Ask about {name} in the chat."
+            )
+            status.update(label=f"{name} research loaded", state="complete", expanded=True)
 
 
 @st.cache_data(ttl=600)
@@ -178,25 +269,42 @@ def sidebar():
         st.markdown("### PharmaIQ")
         st.caption("Research and sales intelligence for life sciences.")
 
-        try:
-            research = get_retriever().count()
-        except Exception as exc:
-            research = None
-            st.error(f"Search index not ready: {exc}")
-        try:
-            orders = get_db().execute_select("SELECT COUNT(*) AS n FROM Orders")[0]["n"]
-        except Exception as exc:
-            orders = None
-            st.error(f"Database not ready: {exc}")
+        # The containers fix the layout top to bottom. A clicked disease is
+        # loaded before they are filled in, so the counts, the topic tags and
+        # the pills' ticks already include it.
+        counts = st.container()
+        covers = st.container()
+        label("Load research on a disease")
+        pills = st.container()
+        progress = st.container()
 
-        left, right = st.columns(2)
-        left.metric("Research extracts", f"{research:,}" if research is not None else "–")
-        right.metric("Orders", f"{orders:,}" if orders is not None else "–")
+        with progress:
+            load_queued_disease()
 
-        topics = loaded_topics()
-        if topics:
-            label("Research covers")
-            st.markdown(tags(topics), unsafe_allow_html=True)
+        with counts:
+            try:
+                research = get_retriever().count()
+            except Exception as exc:
+                research = None
+                st.error(f"Search index not ready: {exc}")
+            try:
+                orders = get_db().execute_select("SELECT COUNT(*) AS n FROM Orders")[0]["n"]
+            except Exception as exc:
+                orders = None
+                st.error(f"Database not ready: {exc}")
+
+            left, right = st.columns(2)
+            left.metric("Research extracts", f"{research:,}" if research is not None else "–")
+            right.metric("Orders", f"{orders:,}" if orders is not None else "–")
+
+        with covers:
+            topics = loaded_topics()
+            if topics:
+                label("Research covers")
+                st.markdown(tags(topics), unsafe_allow_html=True)
+
+        with pills:
+            disease_pills()
 
         if orders is not None:
             covers = catalogue()
