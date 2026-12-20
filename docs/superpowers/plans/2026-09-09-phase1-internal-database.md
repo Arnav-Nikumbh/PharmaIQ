@@ -1,5 +1,9 @@
 # PharmaIQ Phase 1 — Internal Database Implementation Plan
 
+**Status:** Done. Kept as the record of how phase 1 was built. Details have
+changed since, and the repository now lives on GitHub; see the README for the
+current state.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stand up the project skeleton and a seeded, read-only, guarded SQLite database with a Northwind table shape and plain-language pharmaceutical business data.

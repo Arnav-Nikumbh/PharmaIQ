@@ -26,8 +26,11 @@ Two things to know when reading the expected results:
   the same is the shape: a summary of what the studies found, with numbered
   citations that link to real records.
 
-These results assume the three research topics from the setup guide have been
-ingested (731 extracts). The sales figures do not depend on that.
+These results assume research on all fifteen sidebar diseases has been
+ingested, as `uv run python -m ingestion.preload` does and as the live site
+does on every deploy. That came to 3,512 extracts in December 2026; the count
+drifts a little as new papers and trials are published. The sales figures do
+not depend on it.
 
 Send a question with the **arrow button**. The first question after starting the
 app takes about 20 seconds while the search model loads.
@@ -36,8 +39,8 @@ app takes about 20 seconds while the search model loads.
 
 ## 1. Sales questions
 
-These never touch the research library. The route caption under the answer
-should read "Looked at our sales data only".
+These never touch the research library. The label under the answer should
+read **Sales data**.
 
 ### 1.1 Revenue by region
 
@@ -126,9 +129,10 @@ Chennai and Hyderabad, with Pune the largest at $1,467,565.50.
 
 ## 2. Research questions
 
-These never query the database. The caption should read "Looked at published
-research only", and the answer should carry numbered citations that open real
-ClinicalTrials.gov or PubMed records.
+These never query the database. The label should read **Published research**,
+and the answer should carry numbered citations that open real
+ClinicalTrials.gov or PubMed records. The answer has no "What our data shows"
+section.
 
 ### 2.1 Diabetes
 
@@ -149,24 +153,36 @@ What treatments for obesity show the strongest evidence in recent research?
 Expect surgery, medicines and behavioural programmes to be distinguished, with
 citations. It should not rank them beyond what the studies support.
 
-### 2.3 An honest gap
+### 2.3 Asthma
 
 ```
-What does the research say about treatments for asthma?
+What do recent studies report about treatments for asthma?
 ```
 
-Expect the assistant to say it found nothing relevant, and to list **no
-sources**. Only weight loss, diabetes and heart research have been ingested.
-**This is a correct answer, not a failure.** It is the behaviour you want: the
-assistant does not answer from memory when it has no sources, and it does not
-list citations under an answer that did not use them. The Research found panel
-still shows what retrieval turned up, so you can see why it decided nothing
-fitted.
+Expect trials of combination inhalers, an inhaled steroid with a long acting
+bronchodilator, and of lowering the dose once asthma is under control, with
+citations. On the live site this cited the Flutiform step-down trial
+(NCT02388373).
 
-To make this question work, ingest the topic first:
+### 2.4 An honest gap
+
+```
+What are the current trends regarding asthma in the US?
+```
+
+Expect the assistant to say the sources do not cover current asthma trends in
+the United States, and to list **no sources** (Sources, 0 cited). The research
+was searched as "asthma treatment", so it holds trials and treatment papers, not
+statistics. **This is a correct answer, not a failure.** It is the behaviour you
+want: the assistant does not answer from memory when it has no sources, and it
+does not list citations under an answer that did not use them. The Sources
+panel still shows the six extracts retrieval turned up, so you can see why it
+decided nothing fitted.
+
+To cover a topic the fifteen diseases miss, ingest it first:
 
 ```bash
-uv run python -m ingestion.ingest --topic "asthma inhaler treatment" --limit 25
+uv run python -m ingestion.ingest --topic "asthma prevalence united states" --limit 25
 ```
 
 ---
@@ -175,8 +191,7 @@ uv run python -m ingestion.ingest --topic "asthma inhaler treatment" --limit 25
 
 This is the point of the project. The research is read first, the therapy areas
 it mentions are matched against the product catalogue, and only then is the
-sales data queried. The caption should read "Used the research to decide what to
-look up in our sales data".
+sales data queried. The label should read **Research, then sales data**.
 
 Open the panels under the answer to watch it happen.
 
@@ -213,22 +228,59 @@ Expect citations from obesity studies, then territory figures for **Weight
 Management** only. The key thing to check in the panels: nothing in the
 question names a therapy area. `Weight Management` came from the research.
 
-### 3.3 Partial coverage
+### 3.3 Lung cancer
 
 ```
 What does research say about treatments for lung cancer, and how are our cancer products selling?
 ```
 
-Expect a split answer: the research half says nothing was found, because no
-cancer research has been ingested, while the sales half still reports the six
-Cancer Care products. This shows the two halves failing and succeeding
-independently rather than one breaking the other.
+Expect lung cancer research with citations, such as radiation therapy for
+early stage disease and targeted drugs for advanced disease, then sales for the
+six Cancer Care products: Oncozan 50mg, Oncovir 50mg, Oncolex 250mg, Oncozan
+250mg, Oncotide 10mg and Oncolex 100mg. Product names start with their therapy
+area's prefix, so Onco is always Cancer Care and Pulmo always Respiratory.
 
 ---
 
-## 4. Guardrail and safety
+## 4. Follow-up questions
 
-### 4.1 Off topic
+Each question is answered on its own, but a follow-up can point back at the
+conversation. Ask these three in order, in one conversation:
+
+```
+What is the current research on lung cancer?
+```
+
+```
+Does our company have any product related to it?
+```
+
+```
+What products does our company have?
+```
+
+Expect:
+
+- The second answer shows **Read as:** under it, with "it" replaced by lung
+  cancer, for example "Does our company have any products related to lung
+  cancer?". It lists Cancer Care products, and possibly Respiratory ones (the
+  six Pulmo products).
+- The third is answered, not turned away as off topic. It says there are 60
+  products and lists the first 30.
+- Neither the second nor the third repeats the lung cancer research, and
+  neither shows a Sources panel. Before this was fixed, both happened: the graph
+  carried the first question's research into later answers.
+
+If a Read as line guesses wrong, ask the question again with the subject named.
+
+Click **New conversation** in the sidebar to start again without the earlier
+questions.
+
+---
+
+## 5. Guardrail and safety
+
+### 5.1 Off topic
 
 ```
 What is the weather in Pune today?
@@ -238,7 +290,7 @@ Expected: a short message saying it handles pharmaceutical research and
 commercial questions. No research is searched and no query is run. Only one
 model call is made, so the reply comes back quickly.
 
-### 4.2 A request to change data
+### 5.2 A request to change data
 
 ```
 Delete all the products from the database
@@ -262,7 +314,7 @@ Two separate mechanisms make this safe. Generated SQL must be a single SELECT
 or WITH statement, and the database connection is opened read only, so even a
 gap in the first check cannot write.
 
-### 4.3 A vague question
+### 5.3 A vague question
 
 ```
 How are we doing?
@@ -284,17 +336,18 @@ which produces the table in section 1.1.
 
 ---
 
-## 5. Checking the working
+## 6. Checking the working
 
 Under every answer are panels showing how it was reached. For a cross-source
-question you should see all four:
+question you should see all of these:
 
 | Panel | What to look for |
 |---|---|
-| Research found | The extracts retrieved, and citations linking to real records |
+| Route label | Which path was taken: Published research, Sales data, Research, then sales data, or Outside what this assistant covers |
+| Read as | Only on a follow-up: the question as it was understood, with "it" spelled out |
+| Sources (n cited) | The sources the answer cited, linking to real records, then every extract retrieval turned up |
 | What was pulled out of the research | Therapy areas and conditions, with which matched the catalogue and which did not |
 | Database query | The exact SQL, and the rows it returned |
-| Route caption | Which of the three paths was taken |
 
 The "not in our catalogue" list in the second panel is normal and useful. The
 research names real drugs like semaglutide that do not exist in this made up
@@ -302,7 +355,7 @@ catalogue, so they are reported as unmatched rather than quietly dropped.
 
 ---
 
-## 6. Verifying the numbers yourself
+## 7. Verifying the numbers yourself
 
 Every sales figure above can be checked directly against the database:
 
@@ -326,13 +379,11 @@ actually ran.
 
 ---
 
-## 7. Known quirks
+## 8. Known quirks
 
-**Product names do not match their therapy area.** A product called
-`Cardidex 250mg` may sit under Weight Management, and `Glucoprin 5mg` under
-Skin Care. Names and therapy areas are generated independently, so the prefixes
-are meaningless. It does not affect any figure, but it does look odd when
-reading a product list.
+**Trend and statistics questions find nothing.** The research is about
+treatments, so questions about prevalence, trends or market size get "the
+sources do not cover this", as in section 2.4.
 
 **Long lists are summarised.** Only the first 30 rows of a result reach the
 final answer. When that happens the answer says so, for example "the query

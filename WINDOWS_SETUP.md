@@ -155,30 +155,39 @@ fixed random seed.
 ## Step 7: Download the research
 
 The assistant can only answer research questions about topics you have
-ingested. Run these three, one at a time:
+ingested. This loads all fifteen diseases shown in the app's sidebar, the same
+set the live site loads:
 
 ```powershell
-uv run python -m ingestion.ingest --topic "obesity weight loss treatment" --limit 25
+uv run python -m ingestion.preload
+```
+
+For each disease it fetches 25 clinical trials and 25 papers, splits them into
+searchable pieces, and adds them to the search index. Neither source needs an
+API key. It takes a few minutes: about three and a half in testing.
+
+**The start is slow.** It downloads a small language model, about 80 MB, used
+to turn text into searchable vectors. Later runs reuse it.
+
+At the end you should see something close to:
+
+```
+search index now holds 3512 chunks
+Loaded research on all 15 diseases.
+```
+
+The count drifts a little as new papers are published. If a disease fails three
+times in a row, the command stops and names it; run it again and it picks up
+from cached downloads.
+
+To start faster, load a single disease instead:
+
+```powershell
 uv run python -m ingestion.ingest --topic "type 2 diabetes treatment" --limit 25
-uv run python -m ingestion.ingest --topic "heart failure blood pressure cholesterol treatment" --limit 25
 ```
 
-Each one fetches 25 clinical trials and 25 papers, splits them into searchable
-pieces, and adds them to the search index. Neither source needs an API key.
-
-**The first one is slow.** It downloads a small language model, about 80 MB,
-used to turn text into searchable vectors. Later runs reuse it.
-
-After all three you should see:
-
-```
-search index now holds 731 chunks
-```
-
-To add other areas later, use the same command with a different topic. Your
-database has ten therapy areas and only three now have research behind them,
-so questions about Cancer Care or Respiratory will correctly report that no
-research was found.
+and click the others in the sidebar later. Running on your own machine, clicking
+an unticked disease loads it.
 
 ---
 
@@ -188,7 +197,7 @@ research was found.
 uv run pytest
 ```
 
-Expect `167 passed`. This suite runs offline and makes no API calls, so it
+Expect `210 passed, 1 deselected`. This suite runs offline and makes no API calls, so it
 costs nothing and works without a network connection.
 
 To run the few tests that call Groq for real:
@@ -215,12 +224,8 @@ networks. The app only listens on your own machine.
 The first question takes about 20 seconds while the search model loads. After
 that answers take a few seconds.
 
-The sidebar should show:
-
-```
-Research extracts   731
-Orders              3,600
-```
+The sidebar should show about 3,500 research extracts and 3,600 orders, and a
+tick on every disease under **Load research on a disease**.
 
 If it says 0 extracts, step 7 did not finish. If it warns about a missing API
 key, step 5 did not finish.
@@ -250,6 +255,17 @@ catalogue, and only then queries sales.
 
 ```
 Recent research covers diabetes and heart treatments. Compare how those two therapy areas are performing across our regions.
+```
+
+**A follow-up.** Ask these two in order. The second answer shows **Read as:**
+with "it" replaced by lung cancer.
+
+```
+What is the current research on lung cancer?
+```
+
+```
+Does our company have any product related to it?
 ```
 
 **Off topic.** Turned away without doing any work.
@@ -330,8 +346,14 @@ New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name
 You skipped step 6. Run `uv run python -m database.build`.
 
 **The sidebar shows 0 research extracts**
-You skipped step 7, or it failed partway. Re-run the ingest commands. They
-cache what they already downloaded, so a repeat run is quick.
+You skipped step 7, or it failed partway. Re-run it. It caches what it already
+downloaded, so a repeat run is quick.
+
+**`FileNotFoundError` naming a file in `data\raw\` during step 7**
+The full path is past Windows' 260 character limit. Disease names make long
+file names, so this hits when the project sits in a deeply nested folder. Move
+it somewhere short like `C:\dev\PharmaIQ`, or enable long paths as described
+above.
 
 **`Port 8501 is already in use`**
 Something else is on that port, or a previous copy is still running. Use a

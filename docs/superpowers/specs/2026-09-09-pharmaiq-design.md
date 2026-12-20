@@ -1,7 +1,8 @@
 # PharmaIQ — Design Spec
 
 **Date:** 2026-09-09
-**Status:** Approved for planning
+**Status:** Approved for planning. Since built and deployed; section 12 lists
+where the build has moved on from this design.
 
 ## 1. Purpose
 
@@ -307,3 +308,35 @@ know pharmaceutical jargon.
 - Code identifiers, comments, and logs are unaffected.
 
 No user-facing string contains an em dash, per the global writing rule.
+
+## 12. Since this spec
+
+This spec is kept as written. The build has since moved on in these ways; the
+README describes the current state.
+
+- **Deployed.** Deployment was out of scope here. The app now runs on Render's
+  free plan (512MB of memory, a disk wiped on every restart). Embeddings run
+  through ONNX rather than PyTorch to fit, and research is ingested during the
+  build, not by the running app.
+- **Fifteen diseases.** `ingestion/topics.py` lists fifteen common diseases,
+  shown as pills in the sidebar. `ingestion/preload.py` ingests all of them,
+  one process each with retries, and the Render build runs it. Clicking a pill
+  loads that disease when running locally; on Render that is off
+  (`LIVE_INGEST`), because loading while the app runs exceeded the memory limit.
+- **The guardrail is a route.** Instead of a separate guardrail step, the
+  supervisor's one call can return `off_topic`.
+- **No conversation memory in the graph.** `MemorySaver` (section 5.5) kept
+  each step's result between questions, so a step that did not run on a new
+  question left its old result in the answer, and every visitor shared one
+  conversation. Each question now starts from an empty state. The app passes
+  the last three turns in, and the supervisor uses them only to rewrite a
+  follow-up so it stands on its own.
+- **BM25 is rebuilt from Chroma** when first needed rather than pickled next to
+  it (section 5.3), so there is one less file to keep in sync.
+- **India.** The sales data has an India region with its own territories,
+  representatives, customers and orders, added without changing any US figure.
+- **Product names follow their therapy area** (Onco for Cancer Care, Pulmo for
+  Respiratory), again without changing any figure.
+- **More is enforced in code.** Besides em dashes, citations written as 【1】 are
+  rewritten as [1], and the answer's section headings are chosen from what
+  actually ran rather than left to the model.

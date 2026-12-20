@@ -40,12 +40,15 @@ every step from installing the tools to testing in the browser.
 uv sync
 cp .env.example .env      # then paste your Groq key into .env
 uv run python -m database.build
-uv run python -m ingestion.ingest --topic "obesity weight loss treatment" --limit 25
+uv run python -m ingestion.preload    # research on all 15 diseases, a few minutes
 uv run streamlit run app.py
 ```
 
 Get a free key at [console.groq.com](https://console.groq.com). The first
-ingest downloads a small embedding model, about 80MB, once.
+ingest downloads a small embedding model, about 80MB, once. To start faster,
+ingest a single disease instead of all fifteen, with the `ingestion.ingest`
+command shown under [Index](#5-index), and load the rest later from the
+sidebar.
 
 ### Deploying to Render
 
@@ -372,10 +375,14 @@ A `LIMIT` is added when the query lacks one, capped at 200 rows.
 
 ## Writing the answer
 
-`agents/synthesis_agent.py` composes the final reply under whichever of these
-headings apply: what the research says, what our data shows, what this suggests.
+`agents/synthesis_agent.py` composes the final reply under up to three headings:
+what the research says, what our data shows, what this suggests. The code picks
+which ones, from what actually ran: a research-only answer gets no data section,
+and a sales-only answer gets no research section. Asked to use "only the
+headings that apply", the model wrote "What our data shows: no database query
+was run" anyway.
 
-Three rules exist because live testing showed they were needed:
+Three more rules exist because live testing showed they were needed:
 
 - **Only the first 30 rows reach the prompt**, and the true row count is stated
   alongside them. Without that, a model shown 30 of 60 rows reports "the
@@ -403,6 +410,8 @@ actually cited are listed. The gpt-oss models sometimes cite as 【1】 instead 
 | `ingestion/pubmed.py` | Fetch and normalize papers |
 | `ingestion/processor.py` | Clean, chunk, attach metadata |
 | `ingestion/ingest.py` | The ingest command, with caching |
+| `ingestion/topics.py` | The fifteen diseases shown as sidebar pills, and their searches |
+| `ingestion/preload.py` | Ingests every disease, one process each, with retries |
 | `retrieval/vector_store.py` | Dense plus BM25 plus RRF plus diversity |
 | `agents/supervisor.py` | Routing, and the guardrail |
 | `agents/rag_agent.py` | Grounded research answers with citations |
@@ -413,6 +422,8 @@ actually cited are listed. The gpt-oss models sometimes cite as 【1】 instead 
 | `tools/tools.py` | The three data operations |
 | `server.py` | The same three, exposed over MCP |
 | `app.py` | The web interface |
+| `config.py` | Settings read from `.env`: the Groq key and model, and `LIVE_INGEST` |
+| `render.yaml`, `render-build.sh` | The Render service and its build |
 
 `data/` and `chroma_db/` are generated locally and are not in the repository.
 
@@ -421,7 +432,7 @@ actually cited are listed. The gpt-oss models sometimes cite as 【1】 instead 
 ## Tests
 
 ```bash
-uv run pytest          # 171 tests, offline, no key needed
+uv run pytest          # 210 tests, offline, no key needed
 uv run pytest -m llm   # the few that call Groq for real
 ```
 
@@ -437,6 +448,12 @@ question, ignored formatting instructions, invented explanations, and a
 truncated result reported as a total. All prompt or configuration problems
 rather than logic problems, which is the usual shape of bugs in this kind of
 system.
+
+The live site later turned up one that was a logic problem: the graph kept its
+state between questions, and every visitor shared one conversation, so a sales
+question could be answered alongside the research from the question before it.
+The stubs could have caught that, but no test asked two questions in a row.
+Tests now do.
 
 ---
 
@@ -479,6 +496,15 @@ equally.
 - **Research coverage is whatever you ingested.** Questions about a therapy
   area with no ingested research will correctly report finding nothing. That is
   the intended behaviour, not a failure.
+- **The research is about treatments.** Each disease is searched as `<disease>
+  treatment`, so trend and statistics questions, such as "what are the current
+  trends in asthma in the US?", get an honest "the sources do not cover this".
+  Trial eligibility criteria also repeat the disease name so often that keyword
+  search tends to rank them above more useful text.
+- **Research on the live site is as fresh as the last deploy.** It is fetched
+  during the build, not when a page loads.
+- **Product lists come back long.** "What products do we have?" lists the first
+  30 of 60 as a table rather than summarising by therapy area.
 - **Vague questions produce vague answers.** "How are we doing?" has produced a
   meaningless query. Name a therapy area, a region, or a metric.
 - **No re-ranker.** The retrieval stack stops at fusion and the diversity cap.
