@@ -7,11 +7,16 @@
 
 The cross path is the point of the project: what the research turns up
 decides what gets looked up in the sales database.
+
+Every question starts from an empty state. The graph used to keep its state
+between questions, and a step that did not run on the new question left its
+old result behind: a sales question would then be answered alongside the
+research from the question before it. The conversation is now passed in by
+the caller instead, and only the supervisor reads it.
 """
 
 from typing import TypedDict
 
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from agents.rag_agent import RESEARCH_ONLY, answer_question
@@ -25,6 +30,8 @@ RAG_CHUNKS = 6
 
 class State(TypedDict, total=False):
     question: str
+    history: list[dict]
+    standalone_question: str
     route: str
     documents: list[dict]
     research_answer: str
@@ -36,11 +43,17 @@ class State(TypedDict, total=False):
     answer: str
 
 
-def build_graph(retriever, db, llm, checkpointer=None):
+def _question(state: State) -> str:
+    """The question as the supervisor understood it, with any "it" spelled out."""
+    return state.get("standalone_question") or state["question"]
+
+
+def build_graph(retriever, db, llm):
     """Wire the agents into a graph. Dependencies are injected so tests can stub them."""
 
     def supervisor_node(state: State) -> State:
-        return {"route": classify(state["question"], llm)}
+        route, standalone = classify(state["question"], llm, state.get("history"))
+        return {"route": route, "standalone_question": standalone}
 
     def off_topic_node(state: State) -> State:
         return {"answer": OFF_TOPIC_REPLY}
@@ -48,7 +61,7 @@ def build_graph(retriever, db, llm, checkpointer=None):
     def rag_node(state: State) -> State:
         guidance = RESEARCH_ONLY if state["route"] == "cross" else None
         result = answer_question(
-            state["question"], retriever, llm, k=RAG_CHUNKS, guidance=guidance
+            _question(state), retriever, llm, k=RAG_CHUNKS, guidance=guidance
         )
         return {
             "documents": result["documents"],
@@ -58,12 +71,12 @@ def build_graph(retriever, db, llm, checkpointer=None):
 
     def context_node(state: State) -> State:
         return {"research_context": extract_context(
-            state.get("documents", []), llm, db, question=state["question"]
+            state.get("documents", []), llm, db, question=_question(state)
         )}
 
     def sql_node(state: State) -> State:
         result = run_sql(
-            state["question"], db, llm, research_context=state.get("research_context")
+            _question(state), db, llm, research_context=state.get("research_context")
         )
         return {
             "sql_query": result["sql"],
@@ -72,10 +85,12 @@ def build_graph(retriever, db, llm, checkpointer=None):
         }
 
     def synthesis_node(state: State) -> State:
-        rag_result = {
-            "answer": state.get("research_answer", ""),
-            "citations": state.get("citations", []),
-        }
+        rag_result = None
+        if state.get("research_answer"):
+            rag_result = {
+                "answer": state["research_answer"],
+                "citations": state.get("citations", []),
+            }
         sql_result = None
         if state.get("sql_query"):
             sql_result = {
@@ -83,7 +98,7 @@ def build_graph(retriever, db, llm, checkpointer=None):
                 "results": state.get("sql_results", []),
                 "error": state.get("sql_error"),
             }
-        return {"answer": synthesize(state["question"], rag_result, sql_result, llm)}
+        return {"answer": synthesize(_question(state), rag_result, sql_result, llm)}
 
     graph = StateGraph(State)
     graph.add_node("supervisor", supervisor_node)
@@ -110,12 +125,14 @@ def build_graph(retriever, db, llm, checkpointer=None):
     graph.add_edge("off_topic", END)
     graph.add_edge("synthesis", END)
 
-    return graph.compile(checkpointer=checkpointer or MemorySaver())
+    return graph.compile()
 
 
-def ask(compiled_graph, question: str, thread_id: str = "default") -> State:
-    """Run one question through the graph and return the finished state."""
-    return compiled_graph.invoke(
-        {"question": question},
-        config={"configurable": {"thread_id": thread_id}},
-    )
+def ask(compiled_graph, question: str, history: list[dict] | None = None) -> State:
+    """Run one question through the graph and return its finished state.
+
+    history holds the earlier turns of the conversation, oldest first, as
+    {"question": ..., "answer": ...} dicts. The supervisor uses it to work out
+    what a follow-up such as "do we sell anything for it?" refers to.
+    """
+    return compiled_graph.invoke({"question": question, "history": history or []})

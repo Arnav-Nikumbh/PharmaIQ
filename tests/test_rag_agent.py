@@ -143,3 +143,15 @@ def test_no_guidance_means_the_question_is_sent_alone():
 def test_em_dashes_are_stripped_from_the_answer():
     result = answer_question("q", StubRetriever(CHUNKS), StubLLM("Weight loss — it works [1]."))
     assert "—" not in result["answer"]
+
+
+def test_lenticular_citations_are_counted_and_made_plain():
+    llm = StubLLM("Tirzepatide improved outcomes 【2†L1-L4】.")
+    result = answer_question("q", StubRetriever(CHUNKS), llm)
+    assert result["answer"] == "Tirzepatide improved outcomes [2]."
+    assert [c["number"] for c in result["citations"]] == [2]
+
+
+def test_grouped_citations_are_all_counted():
+    result = answer_question("q", StubRetriever(CHUNKS), StubLLM("Both work [1, 2]."))
+    assert [c["number"] for c in result["citations"]] == [1, 2]

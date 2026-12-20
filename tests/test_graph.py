@@ -11,8 +11,9 @@ from graph import ask, build_graph
 class RoutingLLM:
     """Answers each stage by looking at the system prompt it was handed."""
 
-    def __init__(self, route):
+    def __init__(self, route, rewrite=None):
         self.route = route
+        self.rewrite = rewrite
         self.seen = []
         self.prompts = []
 
@@ -22,6 +23,8 @@ class RoutingLLM:
         self.prompts.append(messages)
         if "Decide what a user's question needs" in system:
             content = '{"route": "%s"}' % self.route
+            if self.rewrite:
+                content = '{"route": "%s", "question": "%s"}' % (self.route, self.rewrite)
         elif "pull out the business entities" in system:
             content = ('{"entities": {"product_class": ["Weight Management"]}, '
                        '"insights": ["works"]}')
@@ -35,7 +38,11 @@ class RoutingLLM:
 
 
 class StubRetriever:
+    def __init__(self):
+        self.queries = []
+
     def search(self, query, k=10, filters=None):
+        self.queries.append(query)
         return [{
             "chunk_id": "pubmed:1:0",
             "text": "Weight loss therapies showed positive outcomes.",
@@ -53,7 +60,7 @@ def db(tmp_path_factory):
 
 def _run(route, db, question="a question"):
     llm = RoutingLLM(route)
-    state = ask(build_graph(StubRetriever(), db, llm), question, thread_id=route)
+    state = ask(build_graph(StubRetriever(), db, llm), question)
     return state, llm
 
 
@@ -98,13 +105,48 @@ def test_research_citations_reach_the_final_answer(db):
     assert "https://example.test/1" in state["answer"]
 
 
-def test_the_same_thread_remembers_earlier_turns(db):
+def test_a_question_never_sees_the_results_of_the_one_before(db):
     llm = RoutingLLM("research")
     compiled = build_graph(StubRetriever(), db, llm)
-    ask(compiled, "first question", thread_id="t1")
-    state = ask(compiled, "second question", thread_id="t1")
-    assert state["question"] == "second question"
-    assert state["documents"]
+    ask(compiled, "what is the research on lung cancer?")
+    llm.route = "sql"
+    state = ask(compiled, "what products do we have?")
+    assert state.get("documents") is None
+    assert state.get("research_answer") is None
+    assert state.get("citations") is None
+    synthesis_input = llm.prompts[-1][1]["content"]
+    assert "Research says it works" not in synthesis_input
+
+
+def test_a_research_question_after_a_data_question_shows_no_old_figures(db):
+    llm = RoutingLLM("sql")
+    compiled = build_graph(StubRetriever(), db, llm)
+    ask(compiled, "what products do we have?")
+    llm.route = "research"
+    state = ask(compiled, "what is the research on lung cancer?")
+    assert state.get("sql_query") is None
+    assert "Weight Management" not in llm.prompts[-1][1]["content"]
+
+
+def test_an_off_topic_reply_carries_no_sources_from_before(db):
+    llm = RoutingLLM("research")
+    compiled = build_graph(StubRetriever(), db, llm)
+    ask(compiled, "what is the research on lung cancer?")
+    llm.route = "off_topic"
+    state = ask(compiled, "what is the weather?")
+    assert state["answer"] == OFF_TOPIC_REPLY
+    assert state.get("documents") is None
+
+
+def test_a_follow_up_is_searched_as_the_router_rewrote_it(db):
+    llm = RoutingLLM("research", rewrite="lung cancer radiation trials")
+    retriever = StubRetriever()
+    history = [{"question": "what is the research on lung cancer?", "answer": "Trials [1]."}]
+    state = ask(build_graph(retriever, db, llm), "what about radiation?", history=history)
+    assert retriever.queries == ["lung cancer radiation trials"]
+    assert state["question"] == "what about radiation?"
+    assert state["standalone_question"] == "lung cancer radiation trials"
+    assert "what is the research on lung cancer?" in llm.prompts[0][1]["content"]
 
 
 def test_the_cross_path_tells_the_rag_agent_to_stick_to_research(db):

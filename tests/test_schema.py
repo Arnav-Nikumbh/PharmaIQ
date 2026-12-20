@@ -1,6 +1,6 @@
 import sqlite3
 
-from database.schema import TABLES, create_tables, seed
+from database.schema import CATEGORIES, CATEGORY_PREFIXES, TABLES, create_tables, seed
 
 
 def test_create_tables_creates_every_expected_table():
@@ -133,3 +133,20 @@ def test_every_territory_has_exactly_one_rep():
         "GROUP BY t.TerritoryID HAVING COUNT(et.EmployeeID) != 1"
     ).fetchall()
     assert uncovered == []
+
+
+def test_every_product_is_named_after_its_therapy_area():
+    conn = _seeded()
+    rows = conn.execute(
+        "SELECT p.ProductName, c.CategoryName FROM Products p "
+        "JOIN Categories c ON c.CategoryID = p.CategoryID"
+    ).fetchall()
+    prefix_for = {name: CATEGORY_PREFIXES[i] for i, (name, _) in enumerate(CATEGORIES)}
+    for product, category in rows:
+        assert product.startswith(prefix_for[category]), (product, category)
+
+
+def test_product_names_are_unique():
+    conn = _seeded()
+    names = [r[0] for r in conn.execute("SELECT ProductName FROM Products")]
+    assert len(names) == len(set(names)) == 60

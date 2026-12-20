@@ -232,6 +232,12 @@ def show_details(state):
         text, colour, icon = ROUTES[route]
         st.badge(text, icon=icon, color=colour)
 
+    # A follow-up like "do we sell anything for it?" is rewritten to name what
+    # "it" means. Showing the rewrite lets the reader catch a wrong guess.
+    standalone = state.get("standalone_question", "")
+    if standalone and standalone.strip() != state.get("question", "").strip():
+        st.caption(f"Read as: {standalone}")
+
     if state.get("documents"):
         citations = state.get("citations", [])
         with st.expander(f"Sources ({len(citations)} cited)", icon=":material/article:"):
@@ -336,7 +342,6 @@ def sidebar():
         st.write("")
         if st.button("New conversation", icon=":material/add_comment:", width="stretch"):
             st.session_state.messages = []
-            st.session_state.thread += 1
             st.rerun()
 
         st.markdown(
@@ -381,11 +386,27 @@ def starters():
             )
 
 
+def conversation_so_far() -> list[dict]:
+    """Earlier answered turns of this visitor's conversation, oldest first.
+
+    Kept in this browser session only, so one visitor's conversation never
+    reaches another's answers.
+    """
+    return [
+        {
+            "question": message["state"].get("standalone_question")
+            or message["state"].get("question", ""),
+            "answer": message["content"],
+        }
+        for message in st.session_state.messages
+        if message["role"] == "assistant" and message.get("state")
+    ]
+
+
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
     if "messages" not in st.session_state:
         st.session_state.messages = []
-        st.session_state.thread = 1
 
     sidebar()
     header()
@@ -423,7 +444,7 @@ def main():
     with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
         with st.spinner("Reading the research and checking the data..."):
             try:
-                state = ask(load_graph(), question, thread_id=str(st.session_state.thread))
+                state = ask(load_graph(), question, history=conversation_so_far())
             except Exception as exc:
                 st.error(f"Something went wrong: {exc}")
                 return

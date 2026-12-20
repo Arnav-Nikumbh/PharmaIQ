@@ -92,6 +92,12 @@ One model call classifies the question into one of four routes. Off-topic
 questions are turned away before any retrieval or query happens, so they cost
 a single call. The **both** path is the reason the project exists.
 
+The same call also sees the last three turns of the conversation, and rewrites
+a follow-up such as "do we sell anything for it?" so it names what "it" means.
+Every later step sees only that rewritten question, and the interface shows it
+under the answer as "Read as". Each question otherwise starts from nothing, so
+no result from an earlier question can find its way into a later answer.
+
 ---
 
 ## The ingestion pipeline
@@ -381,7 +387,8 @@ Three rules exist because live testing showed they were needed:
   and it uses them anyway.
 
 Citations are numbered per document, not per chunk, and only sources the answer
-actually cited are listed.
+actually cited are listed. The gpt-oss models sometimes cite as 【1】 instead of
+[1]; those are rewritten as [1] in code, like the em dashes.
 
 ---
 
@@ -402,7 +409,7 @@ actually cited are listed.
 | `agents/context_extractor.py` | The bridge from research to database query |
 | `agents/sql_agent.py` | Query writing, validation, self correction |
 | `agents/synthesis_agent.py` | The final write up |
-| `graph.py` | The workflow, with conversation memory |
+| `graph.py` | The workflow; each question starts from an empty state |
 | `tools/tools.py` | The three data operations |
 | `server.py` | The same three, exposed over MCP |
 | `app.py` | The web interface |
@@ -474,9 +481,6 @@ equally.
   the intended behaviour, not a failure.
 - **Vague questions produce vague answers.** "How are we doing?" has produced a
   meaningless query. Name a therapy area, a region, or a metric.
-- **Product names do not match their therapy area.** Names and categories are
-  generated independently, so a product called `Cardidex` may sit under Weight
-  Management. Cosmetic, and it affects no figure.
 - **No re-ranker.** The retrieval stack stops at fusion and the diversity cap.
 - **Free tier rate limits.** A cross-source question makes five model calls, so
   it uses the Groq allowance faster than a simple one.

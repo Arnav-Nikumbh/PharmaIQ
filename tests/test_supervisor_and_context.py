@@ -48,20 +48,65 @@ def test_parse_json_object_returns_none_when_there_is_no_object():
 # --- supervisor ------------------------------------------------------------
 
 def test_classify_returns_the_route_the_model_chose():
-    assert classify("what does research say?", StubLLM('{"route": "research"}')) == "research"
+    route, _ = classify("what does research say?", StubLLM('{"route": "research"}'))
+    assert route == "research"
 
 
 def test_classify_accepts_every_known_route():
     for route in ROUTES:
-        assert classify("q", StubLLM('{"route": "%s"}' % route)) == route
+        assert classify("q", StubLLM('{"route": "%s"}' % route))[0] == route
 
 
 def test_an_unknown_route_falls_back_to_cross():
-    assert classify("q", StubLLM('{"route": "banana"}')) == "cross"
+    assert classify("q", StubLLM('{"route": "banana"}'))[0] == "cross"
 
 
 def test_unparseable_output_falls_back_to_cross():
-    assert classify("q", StubLLM("I think this is a data question")) == "cross"
+    assert classify("q", StubLLM("I think this is a data question"))[0] == "cross"
+
+
+LUNG = [{"question": "What is the current research on lung cancer?",
+         "answer": "Trials are testing radiation therapy [1].\n\nSources\n[1] A trial"}]
+
+
+def test_without_history_the_question_is_kept_as_asked():
+    llm = StubLLM('{"route": "sql", "question": "something the model made up"}')
+    assert classify("what products do we have?", llm) == ("sql", "what products do we have?")
+    assert llm.prompts[0][1]["content"] == "what products do we have?"
+
+
+def test_a_follow_up_is_rewritten_using_the_conversation():
+    llm = StubLLM('{"route": "sql", "question": "Do we have products for lung cancer?"}')
+    route, question = classify("Do we have any product related to it??", llm, LUNG)
+    assert (route, question) == ("sql", "Do we have products for lung cancer?")
+    sent = llm.prompts[0][1]["content"]
+    assert "What is the current research on lung cancer?" in sent
+    assert "Do we have any product related to it??" in sent
+
+
+def test_a_missing_rewrite_falls_back_to_the_question():
+    route, question = classify("and in India?", StubLLM('{"route": "sql"}'), LUNG)
+    assert question == "and in India?"
+
+
+def test_only_recent_turns_reach_the_router_without_their_source_lists():
+    turns = [{"question": f"question {i}", "answer": "x" * 2000 + "\n\nSources\n[1] S"}
+             for i in range(5)]
+    llm = StubLLM('{"route": "research"}')
+    classify("next", llm, turns)
+    sent = llm.prompts[0][1]["content"]
+    assert "question 1" not in sent and "question 2" in sent and "question 4" in sent
+    assert "Sources" not in sent
+    assert "x" * 600 not in sent
+
+
+def test_the_router_knows_our_products_are_in_scope():
+    llm = StubLLM('{"route": "sql"}')
+    classify("what products does our company have??", llm)
+    rules = llm.prompts[0][0]["content"]
+    assert "what products do we have?" in rules
+    assert "never off_topic" in rules
+    assert "Cancer Care" in rules and "Respiratory" in rules
 
 
 # --- context extraction ----------------------------------------------------
@@ -210,6 +255,38 @@ def test_synthesis_sends_at_most_thirty_rows():
     sent = llm.prompts[0][1]["content"]
     assert '"ProductID": 29' in sent
     assert '"ProductID": 30' not in sent
+
+
+def test_a_research_only_answer_has_no_data_section():
+    llm = StubLLM("Final answer")
+    synthesize("q", RAG, None, llm)
+    system, user = llm.prompts[0][0]["content"], llm.prompts[0][1]["content"]
+    assert "What the research says" in system
+    assert "What our data shows" not in system
+    assert "database" not in user
+
+
+def test_a_data_only_answer_has_no_research_section():
+    llm = StubLLM("Final answer")
+    synthesize("q", None, SQL, llm)
+    system, user = llm.prompts[0][0]["content"], llm.prompts[0][1]["content"]
+    assert "What the research says" not in system
+    assert "What our data shows" in system
+    assert "research said" not in user
+
+
+def test_a_combined_answer_has_all_three_sections():
+    llm = StubLLM("Final answer")
+    synthesize("q", RAG, SQL, llm)
+    system = llm.prompts[0][0]["content"]
+    for heading in ("What the research says", "What our data shows", "What this suggests"):
+        assert heading in system
+
+
+def test_lenticular_citations_in_the_final_answer_become_plain():
+    result = synthesize("q", RAG, SQL, StubLLM("Weight therapies work 【1】."))
+    assert "【" not in result
+    assert "work [1]." in result
 
 
 def test_synthesis_is_told_to_disclose_sampling():

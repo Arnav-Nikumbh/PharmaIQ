@@ -133,8 +133,17 @@ _IN_LAST_NAMES = ["Sharma", "Iyer", "Mehta", "Reddy", "Nair", "Gupta", "Rao", "K
 _IN_CLINIC_NAMES = ["Lotus", "Sunrise", "Banyan", "Neem", "Lakeshore", "Greenfield",
                     "Crescent", "Silverline", "Harbour", "Meadow"]
 
-_PREFIXES = ["Ava", "Cardi", "Dermi", "Gluco", "Neuro", "Onco", "Pulmo", "Rheu", "Somni", "Vaso"]
+# Each product's name starts with its therapy area's prefix, in CATEGORIES
+# order: Lipozan is a Weight Management product, Oncotide a Cancer Care one.
+CATEGORY_PREFIXES = ["Lipo", "Gluco", "Cardi", "Onco", "Pulmo", "Neuro", "Algo", "Bacti",
+                     "Osteo", "Dermi"]
+# Names used to take a random prefix from this list. It is still drawn from,
+# and the result ignored, so that every price and order drawn after it stays
+# exactly as it was.
+_OLD_PREFIXES = ["Ava", "Cardi", "Dermi", "Gluco", "Neuro", "Onco", "Pulmo", "Rheu", "Somni",
+                 "Vaso"]
 _SUFFIXES = ["dex", "lex", "min", "nix", "prin", "sar", "tide", "vir", "zan", "zole"]
+_DOSES = [5, 10, 25, 50, 100, 250]
 
 _CLINIC_KINDS = ["Clinic", "Medical Group", "Health Center", "Hospital", "Care Partners"]
 _CITY_ADJECTIVES = ["Riverside", "Lakeview", "Summit", "Fairview", "Northgate", "Oakwood",
@@ -143,6 +152,23 @@ _CITY_ADJECTIVES = ["Riverside", "Lakeview", "Summit", "Fairview", "Northgate", 
 _FIRST_NAMES = ["Alex", "Priya", "Jordan", "Mei", "Sam", "Ana", "Chris", "Nadia", "Ravi", "Elena"]
 _LAST_NAMES = ["Reyes", "Patel", "Okafor", "Nguyen", "Silva", "Haddad", "Kim", "Novak",
                "Ibrahim", "Costa"]
+
+
+def _product_name(category_id: int, suffix: str, dose: int, taken: set[str]) -> str:
+    """Name a product after its therapy area, unique among the names in taken.
+
+    A name already in use moves on to the next dose, then the next suffix, so
+    no extra random draw is needed.
+    """
+    prefix = CATEGORY_PREFIXES[category_id - 1]
+    start = _SUFFIXES.index(suffix) * len(_DOSES) + _DOSES.index(dose)
+    for step in range(len(_SUFFIXES) * len(_DOSES)):
+        k = (start + step) % (len(_SUFFIXES) * len(_DOSES))
+        name = f"{prefix}{_SUFFIXES[k // len(_DOSES)]} {_DOSES[k % len(_DOSES)]}mg"
+        if name not in taken:
+            taken.add(name)
+            return name
+    raise ValueError(f"no names left for category {category_id}")
 
 
 def create_tables(conn: sqlite3.Connection) -> None:
@@ -217,20 +243,21 @@ def seed(conn: sqlite3.Connection) -> None:
     )
 
     products = []
-    used_names = set()
+    drawn = set()
+    taken = set()
     for i in range(60):
+        category_id = (i % 10) + 1
+        # The same draws, and the same redraw on a repeat, as before names
+        # matched their category. See _OLD_PREFIXES.
         while True:
-            name = (
-                f"{rng.choice(_PREFIXES)}{rng.choice(_SUFFIXES)} "
-                f"{rng.choice([5, 10, 25, 50, 100, 250])}mg"
-            )
-            if name not in used_names:
-                used_names.add(name)
+            draw = (rng.choice(_OLD_PREFIXES), rng.choice(_SUFFIXES), rng.choice(_DOSES))
+            if draw not in drawn:
+                drawn.add(draw)
                 break
         products.append((
             i + 1,
-            name,
-            (i % 10) + 1,
+            _product_name(category_id, draw[1], draw[2], taken),
+            category_id,
             round(rng.uniform(12.0, 480.0), 2),
             1 if rng.random() < 0.05 else 0,
         ))

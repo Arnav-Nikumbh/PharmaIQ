@@ -7,7 +7,7 @@ domain where a confident wrong answer is worse than no answer.
 
 import re
 
-from agents.text import plain_dashes
+from agents.text import plain_citations, plain_dashes
 
 # On the cross-source path the user's question also asks about internal sales
 # data, which this agent cannot see. Without this it answers "the sources do
@@ -36,7 +36,8 @@ Answer using ONLY the numbered sources below. Rules:
 Sources:
 {context}"""
 
-_CITED = re.compile(r"\[(\d+)\]")
+# [1], and also [1, 3] when a model groups its citations.
+_CITED = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
 
 def build_context(chunks: list[dict]) -> tuple[str, list[dict]]:
@@ -84,7 +85,7 @@ def answer_question(
         {"role": "system", "content": SYSTEM_PROMPT.format(context=context)},
         {"role": "user", "content": user},
     ])
-    answer = plain_dashes(reply.content.strip())
+    answer = plain_citations(plain_dashes(reply.content.strip()))
 
     # Show only the sources the answer actually cited. An uncited answer is not
     # grounded in any particular source, and listing them anyway implies
@@ -92,7 +93,7 @@ def answer_question(
     # loosely related documents and the answer correctly says nothing relevant
     # was found. Everything retrieved is still returned in "documents" for the
     # interface to show.
-    used = {int(n) for n in _CITED.findall(answer)}
+    used = {int(n) for group in _CITED.findall(answer) for n in group.split(",")}
     citations = [c for c in citations if c["number"] in used]
 
     return {"answer": answer, "citations": citations, "documents": chunks}

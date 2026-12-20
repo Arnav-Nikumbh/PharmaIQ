@@ -24,3 +24,17 @@ def plain_dashes(text: str) -> str:
         lambda m: "-" if m.group(0) == m.group(0).strip() else " - ", text
     )
     return _BARE_DASH.sub("-", text)
+
+
+# 【1】, 【1†L3-L5】 or 【1, 3】. The gpt-oss models write citations this way
+# often enough, ignoring the [1] style they are asked for.
+_LENTICULAR = re.compile(r"【\s*(\d+(?:\s*,\s*\d+)*)(?:†[^】]*)?\s*】")
+
+
+def plain_citations(text: str) -> str:
+    """Rewrite 【1】-style citations as [1], so they can be counted and read."""
+    if not text:
+        return text
+    return _LENTICULAR.sub(
+        lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")), text
+    )
