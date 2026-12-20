@@ -197,6 +197,20 @@ Run it:
 uv run python -m ingestion.ingest --topic "type 2 diabetes treatment" --limit 25
 ```
 
+### From the web page
+
+The sidebar's **Load research on a disease** pills run the same pipeline for
+fifteen common diseases, listed in `ingestion/topics.py`. Clicking one fetches
+up to 25 papers and 25 trials, indexes them, and ticks the pill, and the chat
+can use them straight away. If one of the two sources cannot be reached, what
+the other returned is still indexed and the pill stays unticked, so clicking
+it again retries only the source that failed.
+
+On Render the disk is wiped on every deploy and restart, and free services
+restart after sleeping. Diseases loaded from the page then need clicking again.
+The topics in `render-build.sh` are rebuilt on every deploy, so they are always
+there.
+
 ---
 
 ## The retrieval pipeline
