@@ -1,8 +1,8 @@
 """Common diseases offered as one-click research topics in the sidebar.
 
 Each label maps to the search phrase sent to PubMed and ClinicalTrials.gov.
-The first three are the phrases render-build.sh ingests at deploy time, so on
-the live site those show as already loaded. Every therapy area in the sales
+On Render every one is ingested at deploy time (ingestion/preload.py), so a
+disease added here is on the live site after the next deploy. Every therapy area in the sales
 database has at least one disease here, so a loaded topic can also feed the
 "research, then sales data" path.
 """

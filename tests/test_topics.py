@@ -12,11 +12,11 @@ def test_every_disease_saves_to_its_own_file():
     assert len(slugs) == len(set(slugs))
 
 
-def test_topics_ingested_at_deploy_are_offered_as_pills():
-    # Otherwise the live site loads a topic that no pill shows as ready.
-    built = re.findall(r'--topic "([^"]+)"', BUILD_SCRIPT.read_text())
-    assert built
-    assert set(built) <= set(DISEASES.values())
+def test_the_deploy_build_loads_every_disease():
+    # The live site cannot load research itself, so the build must.
+    script = BUILD_SCRIPT.read_text()
+    assert re.search(r"^uv run .*-m ingestion\.preload$", script, re.MULTILINE)
+    assert "--topic" not in script  # no topic listed outside ingestion/topics.py
 
 
 def test_a_known_topic_is_shown_by_its_disease_name():

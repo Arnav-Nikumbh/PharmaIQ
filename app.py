@@ -127,9 +127,13 @@ def disease_pills() -> None:
         on_change=queue_disease,
         label_visibility="collapsed",
     )
+    how = (
+        "Click a disease to fetch its latest papers and trials."
+        if config.LIVE_INGEST
+        else "Research on these diseases is loaded each time the site is deployed."
+    )
     st.markdown(
-        '<p class="piq-note">Click a disease to fetch its latest papers and trials. '
-        "A tick means it is ready to ask about.</p>",
+        f'<p class="piq-note">{how} A tick means it is ready to ask about.</p>',
         unsafe_allow_html=True,
     )
 
@@ -142,6 +146,14 @@ def load_queued_disease() -> None:
     topic = DISEASES[name]
     if is_ingested(topic):
         st.toast(f"{name} research is already loaded. Ask away.", icon=":material/check_circle:")
+        return
+    if not config.LIVE_INGEST:
+        # On Render a load from here runs out of memory and restarts the site.
+        st.toast(
+            f"{name} research is not on this server yet. It is loaded when the "
+            "site is deployed.",
+            icon=":material/info:",
+        )
         return
 
     with st.status(f"Loading {name} research...", expanded=True) as status:
@@ -274,7 +286,7 @@ def sidebar():
         # the pills' ticks already include it.
         counts = st.container()
         covers = st.container()
-        label("Load research on a disease")
+        label("Load research on a disease" if config.LIVE_INGEST else "Research by disease")
         pills = st.container()
         progress = st.container()
 
@@ -298,7 +310,9 @@ def sidebar():
             right.metric("Orders", f"{orders:,}" if orders is not None else "–")
 
         with covers:
-            topics = loaded_topics()
+            # Diseases with a pill show their tick there, so list only the rest
+            # (topics ingested from the command line).
+            topics = [t for t in loaded_topics() if t not in DISEASES]
             if topics:
                 label("Research covers")
                 st.markdown(tags(topics), unsafe_allow_html=True)

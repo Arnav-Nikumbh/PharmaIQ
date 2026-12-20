@@ -6,6 +6,6 @@ set -o errexit
 uv sync --frozen --no-dev
 
 uv run --no-sync python -m database.build
-uv run --no-sync python -m ingestion.ingest --topic "obesity weight loss treatment" --limit 25
-uv run --no-sync python -m ingestion.ingest --topic "type 2 diabetes treatment" --limit 25
-uv run --no-sync python -m ingestion.ingest --topic "heart failure blood pressure cholesterol treatment" --limit 25
+# Every disease in ingestion/topics.py, one process each. The running site
+# does not load research itself on Render (see LIVE_INGEST in config.py).
+uv run --no-sync python -m ingestion.preload

@@ -52,9 +52,17 @@ ingest downloads a small embedding model, about 80MB, once.
 The live demo runs on Render. `render.yaml` describes the service. In the
 Render dashboard choose **New > Blueprint**, pick this repository, and paste
 your Groq key when asked for `GROQ_API_KEY`. `render-build.sh` installs dependencies, builds the
-database and ingests the three starter topics on every deploy, since `data/`
+database and ingests every disease in `ingestion/topics.py` on every deploy
+(`python -m ingestion.preload`, one process per disease), since `data/`
 and `chroma_db/` are not in the repository. Embeddings run through ONNX rather
 than PyTorch, which keeps the app inside the free plan's 512MB of memory.
+
+All ingestion happens in the build. Loading a disease from the running site
+embeds a few hundred extracts at once, which took the app past 512MB and got it
+restarted, and the free plan's disk is wiped on every restart anyway. So the
+site turns loading from the page off when it sees Render's `RENDER` variable.
+Set `LIVE_INGEST=true` to turn it back on, on a plan with more memory and a
+persistent disk.
 
 ---
 
@@ -199,17 +207,21 @@ uv run python -m ingestion.ingest --topic "type 2 diabetes treatment" --limit 25
 
 ### From the web page
 
-The sidebar's **Load research on a disease** pills run the same pipeline for
-fifteen common diseases, listed in `ingestion/topics.py`. Clicking one fetches
-up to 25 papers and 25 trials, indexes them, and ticks the pill, and the chat
-can use them straight away. If one of the two sources cannot be reached, what
-the other returned is still indexed and the pill stays unticked, so clicking
-it again retries only the source that failed.
+The sidebar shows a pill for each of the fifteen diseases in
+`ingestion/topics.py`, ticked once its research is loaded. Running locally,
+clicking an unticked pill runs the same pipeline: it fetches up to 25 papers
+and 25 trials, indexes them, and ticks the pill, and the chat can use them
+straight away. If one of the two sources cannot be reached, what the other
+returned is still indexed and the pill stays unticked, so clicking it again
+retries only the source that failed.
 
-On Render the disk is wiped on every deploy and restart, and free services
-restart after sleeping. Diseases loaded from the page then need clicking again.
-The topics in `render-build.sh` are rebuilt on every deploy, so they are always
-there.
+On Render every disease is loaded during the build instead (see Deploying to
+Render), so every pill is ticked and clicking one loads nothing. To load all
+fifteen locally the same way:
+
+```bash
+uv run python -m ingestion.preload
+```
 
 ---
 
